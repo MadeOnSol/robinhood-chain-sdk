@@ -1,0 +1,10 @@
+{
+  "extends": "../../examples/tsconfig.json",
+  "compilerOptions": {
+    "baseUrl": ".",
+    "paths": {
+      "robinhood-chain-sdk": ["../../src/index.ts"]
+    }
+  },
+  "include": ["*.ts"]
+}

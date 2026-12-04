@@ -2,8 +2,8 @@
   "schema": 1,
   "sdk": "robinhood-chain-sdk",
   "source_repo": "MadeOnSol/madeonsol",
-  "source_sha": "6deebe18dee7ee69dc1a0b6460200d9da39e720e",
+  "source_sha": "9c985777e425fcfd4126bdeb4a557749667dce2a",
   "source_dirty": false,
-  "contract_hash": "2bf68352028ca4f98bfd8b6e9e4b974085769157cc04fb59b019cacbf5d0739f",
-  "operation_count": 206
+  "contract_hash": "3cca59f14acf6cf21e02a68d5b9f90612fb3543e9d65106a6387648f0eaf5fd6",
+  "operation_count": 210
 }
