@@ -1848,6 +1848,14 @@ export interface RhcTopTradersParams {
   limit?: number;
   /** Page offset (0–10000). Default: 0. */
   offset?: number;
+  /**
+   * Opt this request in to the async FIFO outcome (sent as `async=true`, the
+   * query form of `Prefer: respond-async`) when the server offers it. A FIFO
+   * computation that misses the interactive budget is then queued and answered
+   * `fifo_status: "pending"` with `fifo_job`; poll it with `tokens.fifoJob()`.
+   * `async_status` in the response says what happened. Key mode only.
+   */
+  respondAsync?: boolean;
 }
 
 export interface RhcTopTrader {
@@ -1884,6 +1892,17 @@ export interface RhcTopTrader {
    * `fifo_status` is not `ok`.
    */
   fifo?: RhcTopTraderFifo | null;
+  /**
+   * Applies only to `fifo.realized_pnl_eth`: `complete` = every included sell has
+   * an observed cost and no trade is unpriced or unsized; `partial` = some profit
+   * is unknown; `unavailable` = no FIFO row was returned. Not a grade of the
+   * cashflow ranking.
+   */
+  pnl_coverage?: "complete" | "partial" | "unavailable";
+  /** Evidence class of the FIFO cost basis: `verified` / `inferred` / `unknown` (no FIFO block). */
+  cost_basis_evidence?: "verified" | "inferred" | "unknown";
+  /** This route never reads balances, so the current holding is `unknown` here. */
+  holding_evidence?: "unknown";
 }
 
 export interface RhcTopTraderFifo {
@@ -1915,13 +1934,170 @@ export interface RhcTopTradersResponse {
   has_more: boolean;
   /** States the net_eth semantics explicitly. */
   metric: string;
+  /** Ordering is observed cashflow, not FIFO PnL. */
+  ranking_metric?: "net_eth_flow";
   /** Method of the per-trader `fifo` block. */
   cost_method?: "fifo";
-  /** `ok` = computed; `unavailable` / `timeout` / `error` = every `fifo` is null. The ranking never depends on it. */
-  fifo_status?: "ok" | "unavailable" | "timeout" | "error";
+  /**
+   * `ok` = computed; `unavailable` / `timeout` / `error` = every `fifo` is null.
+   * With the async outcome: `pending` = queued (see `fifo_job`; repeat the same
+   * request or poll `tokens.fifoJob()`), `failed` = the queued computation failed.
+   * `pending` / `failed` never carry FIFO rows (null, never zero). The ranking
+   * never depends on it.
+   */
+  fifo_status?: "ok" | "unavailable" | "timeout" | "error" | "pending" | "failed";
+  /** Async outcome only. `live` = computed for this response; `async_job` = a stored result computed at `fifo_as_of`. Null when no FIFO rows were returned. */
+  fifo_source?: "live" | "async_job" | null;
+  /** Async outcome only. When the FIFO numbers were computed (an `async_job` result is at most 10 minutes old). */
+  fifo_as_of?: string | null;
+  /** Async outcome only. The queued computation for this exact token + wallet page (idempotent `job_key`). */
+  fifo_job?: RhcTopTradersFifoJob | null;
+  /**
+   * Only on a request that opted in (`respondAsync`) while the opt-in is offered.
+   * `applied` = answered by the async outcome; `capacity_refused` = the queue is
+   * busy, nothing was queued and this is the synchronous answer; `not_applied` =
+   * answered synchronously.
+   */
+  async_status?: "applied" | "capacity_refused" | "not_applied";
+  /** Only with `async_status: "capacity_refused"`: why the queue refused. */
+  async_capacity_reason?: "queue_busy" | "queue_slow" | "worker_stale" | "queue_unobservable" | "queue_full";
   fifo_note?: string;
   /** Interim attribution disclosure (pre-2026-07-18 history not reflected). */
   attribution?: RhcAttributionNote;
+  _rid?: string;
+}
+
+/** `fifo_job` on a top-traders answer: the queued FIFO computation for this token + wallet page. */
+export interface RhcTopTradersFifoJob {
+  /** Pass to `tokens.fifoJob()`. Format `rfj1_` + 32 hex. */
+  job_key: string;
+  status: "pending" | "ready" | "failed";
+  requested_at: string | null;
+  completed_at: string | null;
+  /** A ready or failed result is discarded after this; the next request queues a fresh computation. */
+  expires_at: string | null;
+  /** Set while pending. */
+  retry_after_seconds: number | null;
+}
+
+// ─── Async top-traders FIFO job (/rhc/fifo-jobs/{job_key}) ───────────────────
+
+/**
+ * Job state. Only `ready` is complete. `pending` (HTTP 202) = queued or
+ * computing; `failed` = gave up, terminal until `expires_at`; `expired` = past
+ * its 10-minute lifetime; `unknown` = no such job (never registered, or pruned
+ * after 24 hours).
+ */
+export type RhcFifoJobStatus = "pending" | "ready" | "failed" | "expired" | "unknown";
+
+export interface RhcFifoJobResponse {
+  chain: Chain;
+  job_key: string;
+  status: RhcFifoJobStatus;
+  /** True only for `ready`. */
+  complete: boolean;
+  requested_at: string | null;
+  completed_at: string | null;
+  expires_at: string | null;
+  /** Set only while `pending`. */
+  retry_after_seconds: number | null;
+  /** When the FIFO numbers were computed (`ready` only). */
+  fifo_as_of: string | null;
+  fifo_method_version: number;
+  /** Empty unless `ready`: an unknown result is never rendered as zero. */
+  traders: Array<{ trader_eoa: string; fifo: RhcTopTraderFifo }>;
+  count: number;
+  fifo_note?: string;
+  _rid?: string;
+}
+
+// ─── Token intelligence (/rhc/tokens/{address}/intelligence) ─────────────────
+
+/** Panels a terminal can ask for. There is no default set: name every module you render. */
+export type RhcTokenIntelligenceModuleId =
+  | "snapshot" | "risk" | "buyer_quality" | "holders" | "holder_count" | "flow" | "kol" | "locks" | "top_traders";
+
+/** Per-module outcome; a module without a real answer never carries `data` (a failure is never a zero). */
+export type RhcTokenIntelligenceModuleStatus = "ready" | "partial_history" | "unverified" | "unavailable" | "timeout";
+
+export interface RhcTokenIntelligenceParams {
+  /**
+   * Required. Modules as an array or a comma-separated string. Budget: at most
+   * 5 modules and total cost 8 (snapshot 2, risk 2, buyer_quality 2, holders 3,
+   * holder_count 1, flow 3, kol 1, locks 1, top_traders 2); over budget is HTTP
+   * 400 `include_budget_exceeded` before any read.
+   */
+  include: readonly RhcTokenIntelligenceModuleId[] | string;
+}
+
+export interface RhcTokenIntelligenceModule {
+  status: RhcTokenIntelligenceModuleStatus;
+  /** Machine reason for any non-ready status (tier_required, not_found, module_timeout, request_deadline, history_not_verified, not_captured, not_reconciled, stale_measurement, not_measured, source_error, ...). */
+  reason: string | null;
+  /** The source's own timestamp; null when the source gives none. Never the request time. */
+  as_of: string | null;
+  provenance: {
+    source: string;
+    chain: string;
+    upstream_status: number | null;
+    cache: "hit" | "miss" | "none";
+  };
+  coverage: {
+    kind: "point_in_time" | "trade_derived";
+    historical_completeness: {
+      threshold: "verified_interval";
+      observed: "verified" | "not_verified" | "unknown";
+      threshold_met: boolean;
+    } | null;
+  };
+  limitations: string[];
+  /** The source endpoint's own response body. Absent when the module is unavailable or timed out. */
+  data?: Record<string, unknown>;
+  /**
+   * Present only when the fresh read missed its deadline and the module answers
+   * its LAST real measurement: `status` is then `unverified` with reason
+   * `stale_measurement` (never `ready`) and `as_of` equals `measured_at`.
+   */
+  stale?: {
+    /** `persisted_measurement` (holder_count only): a stored measurement read after the timeout. */
+    served_from: "last_measurement" | "persisted_measurement";
+    measured_at: string;
+    measured_at_basis: "source_as_of" | "received_at";
+    age_seconds: number;
+    source?: string;
+    refreshing?: boolean;
+    refresh_reason?: "module_timeout" | "request_deadline";
+    /** null for persisted_measurement. */
+    previous_status?: "ready" | "partial_history" | "unverified" | null;
+    previous_reason?: string | null;
+  };
+}
+
+export interface RhcTokenIntelligenceResponse {
+  contract_version: 1;
+  chain: "robinhood-chain";
+  chain_id: 4663;
+  /** Lowercased 0x address. */
+  address: string;
+  address_format: "evm_hex";
+  native_asset: "ETH";
+  requested: RhcTokenIntelligenceModuleId[];
+  /** Response assembly time, NOT an observation time (each module has its own `as_of`). */
+  generated_at: string;
+  budget: {
+    cost_used: number;
+    cost_limit: number;
+    max_modules: number;
+    source_reads: number;
+    module_timeout_ms: number;
+    request_deadline_ms: number;
+    concurrency: number;
+    [key: string]: unknown;
+  };
+  /** Count of modules per status. */
+  summary: Partial<Record<RhcTokenIntelligenceModuleStatus, number>>;
+  /** Only the requested modules are present. */
+  modules: Partial<Record<RhcTokenIntelligenceModuleId, RhcTokenIntelligenceModule>>;
   _rid?: string;
 }
 
@@ -4662,7 +4838,39 @@ class TokensClient {
    * @param address Token address (0x, 40 hex).
    */
   topTraders(address: string, params?: RhcTopTradersParams): Promise<RhcTopTradersResponse> {
-    return this._fetch(buildUrl(this._baseUrl, `/rhc/tokens/${encodeURIComponent(address)}/top-traders`, params as Record<string, string | number | undefined>));
+    const { respondAsync, ...rest } = params ?? {};
+    return this._fetch(buildUrl(this._baseUrl, `/rhc/tokens/${encodeURIComponent(address)}/top-traders`, {
+      ...(rest as Record<string, string | number | undefined>),
+      async: respondAsync ? "true" : undefined,
+    }));
+  }
+
+  /**
+   * Poll a queued top-traders FIFO computation. `jobKey` is `fifo_job.job_key`
+   * from a `topTraders()` answer with `fifo_status: "pending"`. One read, never
+   * queues work. Only `status: "ready"` (`complete: true`) carries rows;
+   * `pending` (HTTP 202, poll again after `retry_after_seconds`), `failed`,
+   * `expired` and `unknown` resolve normally with `traders: []`, never zeros.
+   * Accounts without the async FIFO outcome get 404 `fifo_async_not_enabled`.
+   * Key mode only. Tier: **PRO+**. `GET /rhc/fifo-jobs/{job_key}`
+   */
+  fifoJob(jobKey: string): Promise<RhcFifoJobResponse> {
+    return this._fetch(buildUrl(this._baseUrl, `/rhc/fifo-jobs/${encodeURIComponent(jobKey)}`));
+  }
+
+  /**
+   * Include-scoped token intelligence for terminal panels (live since
+   * 2026-10-10). Name every module you render (no default; at most 5 modules
+   * and total cost 8). Each module carries its own `status` (ready /
+   * partial_history / unverified / unavailable / timeout), the source's
+   * `as_of`, `provenance` and history coverage; one module failing never fails
+   * or zeroes another, and a module without a real answer carries no `data`.
+   * The whole call counts as one API call. Key mode only. Tier: **PRO+**.
+   * `GET /rhc/tokens/{address}/intelligence`
+   */
+  intelligence(address: string, params: RhcTokenIntelligenceParams): Promise<RhcTokenIntelligenceResponse> {
+    const include = typeof params.include === "string" ? params.include : params.include.join(",");
+    return this._fetch(buildUrl(this._baseUrl, `/rhc/tokens/${encodeURIComponent(address)}/intelligence`, { include }));
   }
 
   /**

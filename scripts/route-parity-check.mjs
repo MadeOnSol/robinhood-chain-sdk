@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 /**
  * route-parity-check.mjs — fails CI if this SDK references an `/rhc/*` API path
- * that is not one of the 64 published Robinhood Chain route patterns (rename
- * drift). 64 patterns — the rule-engine collection and item paths
+ * that is not one of the 66 published Robinhood Chain route patterns (rename
+ * drift). 66 patterns — the rule-engine collection and item paths
  * each serve several methods (GET/POST, GET/PATCH/DELETE).
  *
  * This standalone repo is NOT scanned by the monorepo's sdk-route-parity guard,
- * so it ships its own. The 64 patterns are pinned below (the authoritative RHC
+ * so it ships its own. The 66 patterns are pinned below (the authoritative RHC
  * surface, chain id 4663). Set OPENAPI_URL to instead validate against the live
  * spec's `/rhc/*` paths.
  *
@@ -22,7 +22,7 @@ import path from "node:path";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SRC = path.resolve(here, "..", "src");
 
-// The 64 authoritative Robinhood Chain route patterns (relative to /api/v1), normalized.
+// The 66 authoritative Robinhood Chain route patterns (relative to /api/v1), normalized.
 const RHC_ROUTES = [
   "/rhc/alpha-wallets",
   "/rhc/alpha/leaderboard",
@@ -40,6 +40,7 @@ const RHC_ROUTES = [
   "/rhc/deployer-hunter/recent-bonds",
   "/rhc/deployer-hunter/stats",
   "/rhc/equities",
+  "/rhc/fifo-jobs/:p",
   "/rhc/kol/:p",
   "/rhc/kol/coordination",
   "/rhc/kol/coordination/alerts",
@@ -69,6 +70,7 @@ const RHC_ROUTES = [
   "/rhc/tokens/:p/locks",
   "/rhc/tokens/:p/flow",
   "/rhc/tokens/:p/holders",
+  "/rhc/tokens/:p/intelligence",
   "/rhc/tokens/:p/kol-consensus",
   "/rhc/tokens/:p/kol-trades",
   "/rhc/tokens/:p/peak-history",
