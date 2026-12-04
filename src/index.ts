@@ -629,6 +629,10 @@ export interface RhcTrade {
   kol_name: string | null;
   /** Set if trader_eoa is a known deployer. */
   deployer_tier: DeployerTier | null;
+  /** The other side of THIS pool swap (2026-11-14): WETH/ETH/USDG/VIRTUAL or, token-to-token, the other token. Null when the token side is not identified. */
+  quote?: RhcTradeQuote | null;
+  /** Decimals of the quote leg; null when unknown. */
+  quote_decimals?: number | null;
 }
 
 export interface RhcTradesResponse {
@@ -637,7 +641,81 @@ export interface RhcTradesResponse {
   count: number;
   /** Pagination cursor (last row's block_time). */
   next_before: string | null;
+  /** Data contract (`rhc-trades.v1`): read time, writer ingest watermark, method, evidence. Absent on older servers. */
+  data_contract?: RhcDataContract;
+  /** Only when the request opted in with `exact_integers=true` (raw query; this SDK does not send it). */
+  exact_integers?: RhcExactIntegersMarker;
   _rid?: string;
+}
+
+/** The other side of one pool swap on `/rhc/trades` (added 2026-11-14). */
+export interface RhcTradeQuote {
+  address?: string;
+  symbol?: string | null;
+  decimals?: number | null;
+}
+
+/**
+ * Marker present only when a request opted in with `exact_integers=true`
+ * (2026-12-03): the JSON paths served as exact decimal strings, and how many
+ * values were served as null because no exact source exists.
+ */
+export interface RhcExactIntegersMarker {
+  applied: true;
+  /** JSON paths, e.g. `trades[].liquidity`. */
+  fields: string[];
+  unavailable: number;
+}
+
+/** Evidence vocabulary of a data contract. `unknown` is never rendered as zero. */
+export type RhcEvidence = "verified" | "inferred" | "unknown";
+
+/** A position recorded by the WRITER of the source table (never a derived time). */
+export interface RhcIngestWatermark {
+  source?: string;
+  collector?: string;
+  stream?: string;
+  position?: number;
+  position_unit?: "slot" | "block";
+  position_time?: string | null;
+  recorded_at?: string | null;
+  recorded_age_seconds?: number | null;
+  semantics?: string;
+  /** Freshness bound: status `measured` only when recorded_age_seconds is at most this. */
+  fresh_within_seconds?: number;
+  /** RHC trades / PnL only: rhc-dex-stream's state at its last committed write. */
+  writer_state?: {
+    head_block?: number | null;
+    lag_blocks?: number | null;
+    /** received | work | loss_owed | owed_window | reconnect_owed. */
+    binding?: string | null;
+    open_loss_owed_ranges?: number | null;
+    lowest_open_loss_owed_block?: number | null;
+  } | null;
+}
+
+/**
+ * `data_contract` on trades, holders and wallet PnL: when the answer was
+ * assembled (not source freshness), the writer's ingest watermark, method and
+ * evidence per component. Additive; absent on older servers.
+ */
+export interface RhcDataContract {
+  /** e.g. `rhc-trades.v1`, `rhc-holders.v1`, `rhc-wallet-pnl.v1`. */
+  version?: string;
+  assembled_at?: string;
+  source_as_of?: string | null;
+  source_as_of_evidence?: RhcEvidence;
+  source_as_of_basis?: string;
+  /** The block the answer is pinned to (holders), else null. */
+  source_cursor?: { position?: number; unit?: "slot" | "block" } | null;
+  ingest_watermark?: RhcIngestWatermark | null;
+  ingest_watermark_status?: "measured" | "stale" | "unmeasured" | "not_applicable";
+  ingest_watermark_evidence?: RhcEvidence;
+  ingest_note?: string;
+  method?: { name?: string; version?: string | null };
+  coverage?: Record<string, unknown>;
+  /** Evidence per component (rows, completeness, holders, holder_count, realized_pnl, holdings). */
+  evidence?: Record<string, RhcEvidence>;
 }
 
 // ─── Liquidity removals (/rhc/lp-events) ─────────────────────────────────────
@@ -724,7 +802,7 @@ export interface RhcLpEvent {
 }
 
 /** Why `active_share` is null / not the relevant share. */
-export type RhcLpActiveShareReason = "pool_created" | "not_concentrated" | "pool_state_unknown" | "no_active_liquidity";
+export type RhcLpActiveShareReason = "pool_created" | "not_concentrated" | "pool_state_unknown" | "active_liquidity_unknown" | "no_active_liquidity";
 
 /**
  * `rhc:lp_event` frame `data` (WS channel `rhc:lp_events`, ULTRA / BUSINESS,
@@ -1348,7 +1426,51 @@ export interface RhcTokenSnapshot {
   pools: Array<Record<string, unknown>>;
   /** Fields whose enrichment read failed (e.g. "deployer_other_tokens"). */
   degraded_fields?: string[];
+  /** Project-published information (socials, description, logo) with per-field provenance. Null is unknown, never a verified absence. */
+  project?: RhcTokenProject;
+  /** Only when the request opted in with `exact_integers=true` (raw query; this SDK does not send it). */
+  exact_integers?: RhcExactIntegersMarker;
   _rid?: string;
+}
+
+/** Where one `project` field came from. */
+export interface RhcTokenProjectSource {
+  /** Metadata document URL, or `dexscreener`. */
+  source?: string;
+  /** JSON path inside that document, or the DexScreener field name. */
+  path?: string;
+  observed_at?: string | null;
+}
+
+/** `project` on the token snapshot. Every field is null (or empty) when nothing was published or resolved yet. */
+export interface RhcTokenProject {
+  name?: string | null;
+  symbol?: string | null;
+  github?: string | null;
+  website?: string | null;
+  twitter?: string | null;
+  telegram?: string | null;
+  discord?: string | null;
+  description?: string | null;
+  image_url?: string | null;
+  /** The metadata document (token URI) the snapshot was read from. */
+  source?: string | null;
+  observed_at?: string | null;
+  created_on?: string | null;
+  /** Per-field provenance keyed by project field name. */
+  sources?: Record<string, RhcTokenProjectSource>;
+  /** Publisher metadata document verbatim (deployer-controlled, no fixed schema). */
+  metadata?: Record<string, unknown> | null;
+  onchain_metadata?: Record<string, unknown> | null;
+  additional_documents?: Array<{ source?: string; metadata?: Record<string, unknown> | null; truncated?: boolean }>;
+  metadata_truncated?: boolean;
+  /** Whether the project website mentions this token. */
+  website_check?: {
+    status?: "not_checked" | "found" | "not_found_on_checked_page" | "unreachable";
+    source?: string;
+    token?: string;
+    observed_at?: string;
+  };
 }
 
 // ─── OHLC candles (/rhc/tokens/{address}/candles) ────────────────────────────
@@ -1397,6 +1519,10 @@ export interface RhcCandlesResponse {
   to?: string | null;
   /** true when the server's page budget ran out before `limit` candles or `from` were reached. */
   truncated?: boolean;
+  /** Added 2026-11-07: only stored candles are returned; an empty bucket is absent, never synthesized. */
+  gap_fill?: "none";
+  /** Added 2026-11-07: start of the bucket containing `as_of`. A candle with `bucket_start` at or after it is still OPEN. */
+  open_bucket_start?: string;
   /** Oldest instant actually searched; equals `from` when the whole window was scanned. */
   covered_from?: string | null;
   _rid?: string;
@@ -1770,6 +1896,12 @@ export interface RhcTokenBundleShareResponse {
   clusters_complete: boolean;
   /** Most clusters read per request (200). A response with this many clusters is treated as possibly truncated. */
   clusters_limit: number;
+  /** What `bundled_pct_of_supply_now` measures (2026-11-11): the broad same-block heuristic on Robinhood Chain. */
+  bundled_pct_basis?: "same_slot_heuristic" | "same_block_heuristic";
+  /** The STRICT measure, a proven lower bound (2026-11-11). Always null on Robinhood Chain (`strict_bundle.status` `not_supported`); never 0 for unknown. */
+  strict_bundle_pct_of_supply_now?: number | null;
+  /** How the strict measure was computed. */
+  strict_bundle?: RhcStrictBundle;
   wallets: {
     total: number;
     launch_cohort_wallets: number;
@@ -1785,6 +1917,36 @@ export interface RhcTokenBundleShareResponse {
   as_of: string;
   note?: string;
   _rid?: string;
+}
+
+/** `strict_bundle` on bundle-share: how the strict (proven lower bound) measure was computed. */
+export interface RhcStrictBundle {
+  definition?: "launch_bundle_plus_same_transaction_buyers";
+  basis?: "proven_lower_bound";
+  funding_evidence_since?: string;
+  /** `not_supported` = no strict evidence on this chain (always, on Robinhood Chain). */
+  status?: "ok" | "unavailable" | "timeout" | "error" | "not_supported";
+  complete?: boolean;
+  incomplete_reason?: string | null;
+  wallets?: {
+    total?: number | null;
+    launch_cohort_wallets?: number | null;
+    linked_cluster_wallets?: number | null;
+    verified?: number | null;
+    holding?: number | null;
+  };
+  evidence?: {
+    same_transaction_wallets?: number;
+    identical_amount_wallets?: number | null;
+    funding_link_wallets?: number | null;
+  } | null;
+  funding_context?: {
+    strict_wallets_with_funding_link_to_strict?: number;
+    funding_evidence_since?: string;
+  } | null;
+  tokens_held_raw?: string | null;
+  held_pct_of_supply?: number | null;
+  note?: string;
 }
 
 // ─── KOL trades on one token (/rhc/tokens/{address}/kol-trades) ──────────────
@@ -1964,7 +2126,36 @@ export interface RhcTopTradersResponse {
   fifo_note?: string;
   /** Interim attribution disclosure (pre-2026-07-18 history not reflected). */
   attribution?: RhcAttributionNote;
+  /** Data-contract evidence for this answer (`rhc-top-traders.v1`). */
+  data_contract?: RhcTopTradersDataContract;
   _rid?: string;
+}
+
+/** `data_contract` on top-traders: assembly time, ranking-source freshness, FIFO method and holdings evidence. */
+export interface RhcTopTradersDataContract {
+  version?: string;
+  /** When this response was assembled. Not the freshness of any source: see `source_as_of`. */
+  assembled_at?: string;
+  source_as_of?: string | null;
+  source_as_of_evidence?: RhcEvidence;
+  ranking?: {
+    method?: "net_eth_flow";
+    source?: string;
+    source_cursor?: string | null;
+    source_cursor_evidence?: RhcEvidence;
+    evidence?: RhcEvidence;
+  };
+  fifo?: {
+    method?: string;
+    /** Changes only when the FIFO semantics change. */
+    method_version?: number;
+    source?: string;
+    window?: string;
+    /** Same value as the top-level `fifo_status`. */
+    status?: string;
+  };
+  coverage?: { attributed_only?: boolean; attribution_complete_from?: string | null };
+  holdings?: { evidence?: "unknown"; note?: string };
 }
 
 /** `fifo_job` on a top-traders answer: the queued FIFO computation for this token + wallet page. */
@@ -2257,7 +2448,49 @@ export interface RhcRiskResponse {
   /** 0–100, conservative. Absence of evidence is not evidence of safety. */
   score: number | null;
   coverage: { model: string; note: string };
+  /** Present only when the server flag RHC_TAX_SIM is on (not enabled yet). Same as `taxes.buy_tax_bps`; null = not measured, never 0 by default. */
+  buy_tax_bps?: number | null;
+  /** Present only when RHC_TAX_SIM is on. Same as `taxes.sell_tax_bps`; 10000 = a sell delivers nothing to the pair. */
+  sell_tax_bps?: number | null;
+  /** Present only when RHC_TAX_SIM is on: buy and sell tax measured on the token's own venue at one pinned block. */
+  taxes?: RhcTokenTaxes;
   _rid?: string;
+}
+
+export type RhcTaxStatus = "measured" | "declared" | "unknown" | "not_assessed";
+
+/** One side (buy or sell) of `taxes`. Every key is always present. */
+export interface RhcTaxSide {
+  status: RhcTaxStatus;
+  tax_bps: number | null;
+  basis: "simulated" | "declared_onchain" | null;
+  /** The declared on-chain rate when one was read (today only Flap tokens). */
+  declared: { tax_bps: number; contract: string; helper: string | null; block: number } | null;
+  /** Simulation and declaration disagree by more than 50 bps: the side is unknown and tax_bps null. */
+  conflict: { simulated_tax_bps: number; declared_tax_bps: number } | null;
+  amount_in_raw: string | null;
+  amount_received_raw: string | null;
+  estimated_weth_raw: string | null;
+  /** Fee the ROUTE took (a uniswap-v4 hook or a launchpad curve), outside the token's own tax. */
+  route_fee_bps: number | null;
+  route_fee_source: { kind: "uniswap_v4_hook" | "launchpad_fee"; address: string } | null;
+  reason: string | null;
+  /** Optional (2026-11-26): set when this side was measured from a swap by a fresh synthetic wallet. */
+  wallet_scope?: "synthetic_fresh_wallet";
+}
+
+/** `taxes` on token risk. Every key is always present when the block is. */
+export interface RhcTokenTaxes {
+  status: RhcTaxStatus;
+  buy_tax_bps: number | null;
+  sell_tax_bps: number | null;
+  venue: string | null;
+  pool: string | null;
+  block: number | null;
+  method: "eth_simulateV1_router_swap" | "onchain_declaration";
+  buy: RhcTaxSide;
+  sell: RhcTaxSide;
+  reason: string | null;
 }
 
 // ─── Holders (/rhc/tokens/{address}/holders) ─────────────────────────────────
@@ -2394,6 +2627,8 @@ export interface RhcHoldersResponse {
     last_sweep_at: string | null;
     note: string;
   };
+  /** Data contract (`rhc-holders.v1`). Absent on older servers. */
+  data_contract?: RhcDataContract;
   _rid?: string;
 }
 
@@ -2404,7 +2639,14 @@ export type RhcDeployerSort =
   | "runner_rate"
   | "tokens_deployed"
   | "best_peak_mc_usd"
-  | "last_deploy_at";
+  | "last_deploy_at"
+  // Deployer Hunter v2 sorts; a pre-v2 name is mapped (see `sort_requested` / `sort_note`).
+  | "recent_rate"
+  | "lifetime_rate"
+  | "organic_runners"
+  | "resolved_launches"
+  | "survival_1h_rate"
+  | "independent_traders_median";
 
 export interface RhcDeployerLeaderboardParams {
   /** Ordering (all descending, NULLs last). Default: "graduation_rate". */
@@ -2438,11 +2680,52 @@ export interface RhcDeployerLeaderboardRow {
   last_deploy_at: string | null;
   /** Scored on `runner_rate` + 24h of deployer history — NOT on `graduation_rate` (only `spammer` still keys off that). */
   tier: DeployerTier;
+  // Deployer Hunter v2 fields (absent in a v1 response):
+  rule_version?: string | null;
+  /** Launches at least 24 h old whose outcome is resolved. */
+  resolved_launches?: number | null;
+  /** Organic durable runners among the resolved launches. */
+  organic_runners?: number | null;
+  recent_rate?: number | null;
+  lifetime_rate?: number | null;
+  recent_resolved?: number | null;
+  recent_organic?: number | null;
+  recent_results?: RhcDeployerRecentResult[] | null;
+  survival_1h_rate?: number | null;
+  survival_sample?: number | null;
+  independent_traders_median?: number | null;
+  manipulation_status?: "none" | "suspected" | "manipulated" | null;
+  /** 0–1. */
+  manipulation_confidence?: number | null;
+  confidence?: "high" | "medium" | "low" | null;
+  unsafe_recent_share?: number | null;
+  cohort_7777_share?: number | null;
+  instant_bundled_share?: number | null;
+  history_days?: number | null;
+  coverage?: Record<string, unknown> | null;
+  computed_at?: string | null;
+  tier_reasons?: string[] | null;
+}
+
+/** One recent launch on a v2 leaderboard row. */
+export interface RhcDeployerRecentResult {
+  token?: string;
+  organic?: boolean | null;
+  peak_mc_usd?: number | null;
+  survived_1h?: boolean | null;
 }
 
 export interface RhcDeployerLeaderboardResponse {
   chain: Chain;
   deployers: RhcDeployerLeaderboardRow[];
+  /** v2 only. */
+  rule_version?: string;
+  /** v2 only: the sort applied. */
+  sort?: string;
+  /** v2 only: present when a pre-v2 sort name was mapped. */
+  sort_requested?: string;
+  /** v2 only. */
+  sort_note?: string;
   /** Filtered deployer count. */
   total: number;
   limit: number;
@@ -2762,6 +3045,10 @@ export interface RhcDeployerStatsResponse {
   graduation_definition: string;
   /** "peak market cap >= $100,000". */
   runner_definition: string;
+  /** Deployer Hunter v2 only. */
+  rule_version?: string;
+  /** Deployer Hunter v2 only: the success event the tiers are earned on. */
+  organic_runner_definition?: string;
   _rid?: string;
 }
 
@@ -2821,6 +3108,42 @@ export interface RhcDeployerAlert {
   is_active: boolean;
   created_at: string;
   event_at: string | null;
+  /** Deployer Hunter v2 only: reputation summary at read time (absent in a v1 response). */
+  deployer_reputation?: RhcDeployerV2Reputation | null;
+  /** Deployer Hunter v2 only: per-launch outcome; null until the token is scored. */
+  token_outcome?: RhcDeployerTokenOutcome | null;
+}
+
+/** `deployer_reputation` on a v2 deployer alert. */
+export interface RhcDeployerV2Reputation {
+  tier?: DeployerTier;
+  rule_version?: string | null;
+  resolved_launches?: number | null;
+  organic_runners?: number | null;
+  recent_rate?: number | null;
+  survival_1h_rate?: number | null;
+  survival_sample?: number | null;
+  manipulation_status?: "none" | "suspected" | "manipulated" | null;
+  confidence?: "high" | "medium" | "low" | null;
+}
+
+/** `token_outcome` on a v2 deployer alert. */
+export interface RhcDeployerTokenOutcome {
+  rule_version?: string | null;
+  launched_at?: string | null;
+  detected_at?: string | null;
+  detected_mc_usd?: number | null;
+  detection_delay_s?: number | null;
+  resolved?: boolean | null;
+  reached_100k?: boolean | null;
+  durable_runner?: boolean | null;
+  organic_runner?: boolean | null;
+  independent_traders?: number | null;
+  survived_1h?: boolean | null;
+  risk_status?: "safe" | "unsafe" | "unknown" | null;
+  manipulation_flags?: string[];
+  manipulation_confidence?: number | null;
+  confidence?: "high" | "medium" | "low" | null;
 }
 
 export interface RhcDeployerAlertsResponse extends FreeTierDelayMeta {
@@ -3685,10 +4008,40 @@ export interface RhcClosedPosition {
   last_trade: string | null;
 }
 
+/** Why a wallet PnL answer is incomplete (empty when complete). */
+export type RhcPnlIncompleteReason =
+  | "proceeds_unattributed"
+  | "unknown_consideration"
+  | "missing_cost_basis"
+  | "time_budget"
+  | "scope_recent";
+
+export interface RhcWalletPnlParams {
+  /** `recent` (2026-11-22): compute from only the most recent trades (see `trade_cap`). Default: full window. */
+  scope?: "full" | "recent";
+}
+
 export interface RhcWalletPnlResponse {
   chain: Chain;
   address: string;
   window_days: number;
+  completeness?: "complete" | "incomplete";
+  incomplete_reasons?: RhcPnlIncompleteReason[];
+  /** `?scope=recent` only. */
+  scope?: "recent_trades";
+  /** `?scope=recent` only: trades this PnL was computed from (at most `trade_cap`). */
+  trades_used?: number;
+  /** `?scope=recent` only. */
+  trade_cap?: number;
+  /** `?scope=recent` only: span of the trades read. */
+  from?: string | null;
+  to?: string | null;
+  /** `?scope=recent` only: true when no older trade exists in the window. */
+  covers_full_window?: boolean;
+  /** `?scope=recent` only: why older trades were not read. */
+  truncated_by?: "trade_cap" | "time_budget" | null;
+  /** Data contract (`rhc-wallet-pnl.v1`). Absent on older servers. */
+  data_contract?: RhcDataContract;
   summary: {
     realized_eth: number;
     unrealized_eth: number;
@@ -5428,9 +5781,10 @@ class WalletClient {
    * Solana wallet PnL endpoint, so the two chains compare directly.
    * Tier: **PRO+**.
    * @param address Wallet EVM address (0x, 40 hex).
+   * @param params `{ scope: "recent" }` computes from only the most recent trades (`trade_cap`, `truncated_by`, `covers_full_window`).
    */
-  pnl(address: string): Promise<RhcWalletPnlResponse> {
-    return this._request(buildUrl(this._baseUrl, `/rhc/wallet/${encodeURIComponent(address)}/pnl`));
+  pnl(address: string, params?: RhcWalletPnlParams): Promise<RhcWalletPnlResponse> {
+    return this._request(buildUrl(this._baseUrl, `/rhc/wallet/${encodeURIComponent(address)}/pnl`, params as Record<string, string | number | undefined>));
   }
 
   /**
