@@ -5216,6 +5216,56 @@ class KolClient {
 
 // ─── Tokens namespace (client.tokens) ────────────────────────────────────────
 
+// ── Sell quote (NOT RELEASED: SELL_QUOTE_API, default off → 404 sell_quote_not_released) ──
+
+export interface RhcSellQuoteParams {
+  /** Token amount to sell in RAW units (positive integer string, at most uint256). */
+  amount: string;
+}
+
+/** One venue's exact answer or closed refusal. Every amount is null when refused (never 0 for unknown). */
+export interface RhcSellQuoteVenue {
+  venue_model: string;
+  pool: string;
+  status: "ok" | "refused";
+  /** Null when ok; one closed reason when refused (OpenAPI enum). */
+  reason: string | null;
+  reason_detail: string | null;
+  retryable: boolean;
+  /** Token the seller receives; 0x0000000000000000000000000000000000000000 = native ETH. */
+  quote_address: string | null;
+  quote_decimals: number | null;
+  /** What the seller receives, exact integer string, raw quote units. */
+  amount_out_raw: string | null;
+  gross_out_raw: string | null;
+  fees: Record<string, string> | null;
+  /** ESTIMATE from a price; never feeds amount_out_raw. */
+  amount_out_eth_estimate: number | null;
+  amount_out_usd_estimate: number | null;
+  estimate_status: "ok" | "native_price_unavailable" | "usd_price_unavailable" | "not_applicable" | null;
+  as_of_block: number | null;
+  head_block: number | null;
+  blocks_behind_head: number | null;
+  age_ms: number | null;
+  price_semantics: "snapshot_not_guaranteed";
+}
+
+export interface RhcSellQuoteResponse {
+  contract: "sell-quote.v1";
+  chain: "robinhood";
+  address: string;
+  status: "ok" | "refused";
+  reason: string | null;
+  reason_detail: string | null;
+  retryable: boolean;
+  amount_in_raw: string;
+  token_decimals: number | null;
+  price_semantics: "snapshot_not_guaranteed";
+  /** quote address → pool with the highest amount_out_raw among ok venues. */
+  best_pool_by_quote: Record<string, string>;
+  quotes: RhcSellQuoteVenue[];
+}
+
 class TokensClient {
   constructor(
     private readonly _fetch: <T>(url: string) => Promise<T>,
@@ -5415,6 +5465,19 @@ class TokensClient {
   intelligence(address: string, params: RhcTokenIntelligenceParams): Promise<RhcTokenIntelligenceResponse> {
     const include = typeof params.include === "string" ? params.include : params.include.join(",");
     return this._fetch(buildUrl(this._baseUrl, `/rhc/tokens/${encodeURIComponent(address)}/intelligence`, { include }));
+  }
+  /**
+   * NOT RELEASED (server flag SELL_QUOTE_API off → HTTP 404 `sell_quote_not_released`).
+   * Exact Robinhood Chain sell quote per venue: what a seller of `amount` raw token units receives on each
+   * known venue, in the quote token's raw units (`quote_address`, zero address = native ETH; `quote_decimals`),
+   * simulated at one pinned block `as_of_block` (`price_semantics: "snapshot_not_guaranteed"`). An unproven
+   * venue is `status: "refused"` with a closed `reason` and null amounts. ETH/USD values are estimates.
+   * Key mode only. Tier provisional (PRO+).
+   * `GET /rhc/tokens/{address}/sell-quote`
+   * @param params `amount`: raw token units as a positive integer string (at most uint256).
+   */
+  sellQuote(address: string, params: RhcSellQuoteParams): Promise<RhcSellQuoteResponse> {
+    return this._fetch(buildUrl(this._baseUrl, `/rhc/tokens/${encodeURIComponent(address)}/sell-quote`, { amount: params.amount }));
   }
 
   /**
