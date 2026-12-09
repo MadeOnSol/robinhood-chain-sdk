@@ -75,6 +75,7 @@ const RHC_ROUTES = [
   "/rhc/tokens/:p/kol-trades",
   "/rhc/tokens/:p/peak-history",
   "/rhc/tokens/:p/risk",
+  "/rhc/tokens/:p/sell-quote",
   "/rhc/tokens/:p/top-traders",
   "/rhc/tokens/:p/trades",
   "/rhc/tokens/batch/buyer-quality",

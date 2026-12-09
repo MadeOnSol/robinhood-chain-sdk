@@ -2,8 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { RobinhoodClient } from "../dist/index.js";
 
-// GET /rhc/tokens/{address}/sell-quote (contract sell-quote.v1). Not released yet: the server answers
-// 404 sell_quote_not_released until SELL_QUOTE_API is activated.
+// GET /rhc/tokens/{address}/sell-quote (contract sell-quote.v1), live since 2026-12-09.
 const token = "0x" + "ab".repeat(20);
 
 test("tokens.sellQuote binds GET /rhc/tokens/{address}/sell-quote with the raw amount; refusal passes through", async (t) => {
