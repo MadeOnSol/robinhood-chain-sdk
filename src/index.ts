@@ -5216,7 +5216,7 @@ class KolClient {
 
 // ─── Tokens namespace (client.tokens) ────────────────────────────────────────
 
-// ── Sell quote (NOT RELEASED: SELL_QUOTE_API, default off → 404 sell_quote_not_released) ──
+// ── Sell quote (contract sell-quote.v1, live since 2026-12-09) ──
 
 export interface RhcSellQuoteParams {
   /** Token amount to sell in RAW units (positive integer string, at most uint256). */
@@ -5467,12 +5467,12 @@ class TokensClient {
     return this._fetch(buildUrl(this._baseUrl, `/rhc/tokens/${encodeURIComponent(address)}/intelligence`, { include }));
   }
   /**
-   * NOT RELEASED (server flag SELL_QUOTE_API off → HTTP 404 `sell_quote_not_released`).
+   * Live since 2026-12-09 21:29 UTC.
    * Exact Robinhood Chain sell quote per venue: what a seller of `amount` raw token units receives on each
    * known venue, in the quote token's raw units (`quote_address`, zero address = native ETH; `quote_decimals`),
    * simulated at one pinned block `as_of_block` (`price_semantics: "snapshot_not_guaranteed"`). An unproven
    * venue is `status: "refused"` with a closed `reason` and null amounts. ETH/USD values are estimates.
-   * Key mode only. Tier provisional (PRO+).
+   * Key mode only. Tier PRO+.
    * `GET /rhc/tokens/{address}/sell-quote`
    * @param params `amount`: raw token units as a positive integer string (at most uint256).
    */

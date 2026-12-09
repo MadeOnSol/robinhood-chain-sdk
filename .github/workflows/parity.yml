@@ -17,10 +17,6 @@ jobs:
           node-version: "20"
       - name: Check RHC SDK paths against the 40 Robinhood Chain route patterns
         run: node scripts/route-parity-check.mjs
-        # The sell-quote route is published only while the server flag SELL_QUOTE_API
-        # is on (not yet). Move it into RHC_ROUTES and drop this ALLOW at activation.
-        env:
-          ALLOW: "/rhc/tokens/:p/sell-quote"
       - name: Build, type-check examples and test transport
         run: |
           npm ci
