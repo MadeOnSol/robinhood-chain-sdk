@@ -50,6 +50,7 @@ export type StreamChannel =
   | "rhc:token_risk"              // risk-verdict changes + an rhc:risk_verdict snapshot for filters.addresses (Phase 4) — PRO+
   | "rhc:wallet_scores"           // deployer tier changes for filters.wallets (0x deployers) (Phase 4) — PRO+
   | "rhc:token_bundles"           // every NEW same-block buy cluster on any token, launch or later (optional filters: RhcTokenBundlesFilters) — PRO+
+  | "position:warnings"           // position watch warnings for the tokens you hold (PositionWarningEvent): REQUIRES filters.addresses and/or Solana filters.mints (PositionWarningsFilters; one union, cap 25 / 100 / 250) — PRO+, both chains
   /**
    * @deprecated `rhc:trades` was never a real server channel — 0.4.0 subscribers
    * got a `channels_rejected` warning and silence. The server now accepts it as
@@ -75,6 +76,7 @@ export const STREAM_CHANNELS: readonly StreamChannel[] = [
   "rhc:token_risk",
   "rhc:wallet_scores",
   "rhc:token_bundles",
+  "position:warnings",
 ];
 
 /** Event names delivered on those channels. */
@@ -101,7 +103,9 @@ export type StreamEventName =
   | "rhc:risk_verdict"            // on rhc:token_risk — snapshot frame (frame.snapshot === true), the current stored verdict
   | "rhc:deployer_tier_changed"   // on rhc:wallet_scores (RhcDeployerTierChangedEvent)
   | "rhc:token_bundle_cluster"    // on rhc:token_bundles — one new coordinated buy cluster (RhcTokenBundleClusterEvent)
-  | "rhc:token_bundle_exit";      // on rhc:token_bundles — that cluster sold 25/50/90/100 % of its cluster buy (RhcTokenBundleExitEvent)
+  | "rhc:token_bundle_exit"       // on rhc:token_bundles — that cluster sold 25/50/90/100 % of its cluster buy (RhcTokenBundleExitEvent)
+  | "position:warning"            // on position:warnings (PositionWarningEvent): bundle_exit | kol_sell | unlock_available; liquidity_removed | dev_sell are typed but NOT YET EMITTED
+  | "position:status";            // on position:warnings (PositionStatusEvent): per-source delivery status after subscribe
 
 /** Minimal stream-token shape the client needs (token + ws_url). */
 export interface StreamTokenLike {
